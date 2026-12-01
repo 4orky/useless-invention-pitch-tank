@@ -137,16 +137,31 @@ MAX_CHARS = 200
 
 
 def pick(candidates):
-    best = None
+    # Second-pass hardening: rank the whole field instead of tracking
+    # only the running best, so the selection is auditable — every
+    # candidate's key is on the table, duplicates and out-of-range
+    # scores fail loudly, and the winner must be strictly ahead of
+    # the runner-up (a tie would mean the brief gave no reason to
+    # prefer one line over the other, and the entry must not ship).
+    seen = set()
+    ranked = []
     for text, score in candidates:
         assert 1 <= len(text) <= MAX_CHARS, \
             f"candidate over gate: {len(text)} chars"
         assert text.strip(), "candidate is blank"
         assert "\n" not in text, "candidate must be a single line"
+        assert 0 <= score <= 50, \
+            f"candidate score out of range: {score}"
+        assert text not in seen, "duplicate candidate text"
+        seen.add(text)
         key = (score, -len(text))  # highest score, then shortest
-        if best is None or key > best[0]:
-            best = (key, text)
-    return best[1]
+        ranked.append((key, text))
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    best_key, best_text = ranked[0]
+    runner_key = ranked[1][0] if len(ranked) > 1 else (0, 0)
+    assert best_key > runner_key, \
+        "winner does not beat the runner-up outright"
+    return best_text
 
 
 def main():
@@ -154,7 +169,21 @@ def main():
     import os
     import sys
 
+    def check_brief_conformance(pitch):
+        # Structural check of the winner against the brief, independent
+        # of the scores: a named invention up front, a deadpan sales
+        # voice (one sentence, ends with a period), no sloppy spacing,
+        # and the hard 1-200 character gate. Scores pick the funniest
+        # line; this check proves the pick still obeys the brief.
+        name, sep, _rest = pitch.partition(":")
+        assert sep, "winner has no named invention (no colon)"
+        assert name.strip(), "winner's invention name is blank"
+        assert pitch.endswith("."), "winner must end with a period"
+        assert "  " not in pitch, "winner has double spacing"
+        assert pitch == pitch.strip(), "winner has edge whitespace"
+
     pitch = pick(CANDIDATES)
+    check_brief_conformance(pitch)
     digest = hashlib.sha256(pitch.encode("utf-8")).hexdigest()
     os.makedirs("/output", exist_ok=True)
     with open("/output/entry.txt", "w", encoding="utf-8") as f:
